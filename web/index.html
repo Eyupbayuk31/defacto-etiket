@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeFacto Etiket — coded by Eyüp Bayuk</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M9 10v12M13 10v12M16 10v12M20 10v12M23 10v12' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./vendor/pdf-lib.min.js"></script>
+</head>
+<body>
+  <!-- Full-window drag overlay -->
+  <div id="dragOverlay" class="drag-overlay hidden" aria-hidden="true">
+    <div class="drag-overlay-box">
+      <svg class="drag-overlay-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 6h16l10 10v26a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" />
+        <path d="M28 6v10h10" />
+        <path d="M24 34V22m0 0-5 5m5-5 5 5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <p class="drag-overlay-title">PDF veya ZIP Dosyasını Bırakın</p>
+      <p class="drag-overlay-sub">Bedenler otomatik okunacak</p>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <path d="M7 9v6M10 9v6M12.5 9v6M15.5 9v6M17.5 9v6" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">DeFacto Etiket</span>
+          <span class="brand-sub">coded by Eyüp Bayuk</span>
+        </div>
+      </div>
+
+      <!-- 3-Step Indicator -->
+      <nav class="stepper" aria-label="İşlem Adımları">
+        <button type="button" class="step-item active" id="navStep1" data-step="1">
+          <span class="step-num">1</span>
+          <span class="step-label">Dosya Seç</span>
+        </button>
+        <span class="step-divider" aria-hidden="true"></span>
+        <button type="button" class="step-item" id="navStep2" data-step="2" disabled>
+          <span class="step-num">2</span>
+          <span class="step-label">Beden &amp; Adet</span>
+        </button>
+        <span class="step-divider" aria-hidden="true"></span>
+        <button type="button" class="step-item" id="navStep3" data-step="3" disabled>
+          <span class="step-num">3</span>
+          <span class="step-label">Önizle &amp; Yazdır</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" id="btnNewPdf" class="btn btn-ghost hidden">
+          <svg class="icon-sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M4 10a6 6 0 1 0 1.76-4.24L4 7.5M4 3.5v4h4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>Yeni Dosya</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Main Content Container -->
+    <main class="main-content">
+      <!-- ==================== STEP 1: UPLOAD ==================== -->
+      <section id="step1" class="step-view active" aria-labelledby="uploadHeading">
+        <div class="upload-stage">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="PDF veya ZIP dosyası seç veya sürükle">
+            <input id="fileInput" type="file" accept="application/pdf,.pdf,.zip,application/zip" class="sr-only" />
+
+            <div class="dropzone-visual" aria-hidden="true">
+              <div class="label-illustration">
+                <div class="illu-top">
+                  <span class="illu-cat"></span>
+                  <span class="illu-qr"></span>
+                </div>
+                <div class="illu-rule"></div>
+                <div class="illu-size-row">
+                  <span class="illu-size">M</span>
+                  <span class="illu-meta"></span>
+                </div>
+                <div class="illu-rule"></div>
+                <div class="illu-bars">
+                  <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                </div>
+                <div class="illu-badge">45×75 mm</div>
+              </div>
+            </div>
+
+            <h1 id="uploadHeading" class="upload-title">PDF veya ZIP Dosyasını Sürükle / Seç</h1>
+            <p class="upload-desc">
+              DeFacto portalından inen ZIP dosyasını veya etiket PDF'ini bırakın. Bedenleri otomatik okuyup istediğiniz adette basıma hazırlar.
+            </p>
+
+            <div class="upload-cta-row">
+              <button type="button" id="btnPickFile" class="btn btn-primary btn-lg">
+                <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M10 13V4m0 0-3.5 3.5M10 4l3.5 3.5M4 13.5V15a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 16 15v-1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>PDF / ZIP Seç</span>
+              </button>
+            </div>
+
+            <div class="format-strip">
+              <span class="format-chip">
+                <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M3 8.5 6.2 11.5 13 4.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                DeFacto Portal ZIP
+              </span>
+              <span class="format-chip">
+                <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M3 8.5 6.2 11.5 13 4.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                A4 Fiyat Etiket Raporu
+              </span>
+              <span class="format-chip">
+                <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M3 8.5 6.2 11.5 13 4.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                45×75 mm Etiket PDF
+              </span>
+            </div>
+          </div>
+
+          <!-- Loading state inside Step 1 -->
+          <div id="parseLoading" class="loading-card hidden">
+            <div class="spinner" aria-hidden="true"></div>
+            <p class="loading-title">Dosya Okunuyor...</p>
+            <p id="parseLoadingSub" class="loading-sub">Bedenler ve etiketler ayrıştırılıyor</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== STEP 2: SIZES & QUANTITIES ==================== -->
+      <section id="step2" class="step-view" aria-label="Beden ve Adet Girişi">
+        <!-- File Summary & Quick Actions -->
+        <div class="toolbar-card">
+          <div class="file-meta">
+            <div class="file-meta-top">
+              <span id="metaModeBadge" class="badge badge-ink">DeFacto A4 Rapor</span>
+              <span id="metaDimsBadge" class="badge badge-muted">45 × 75 mm</span>
+              <span id="metaCodeBadge" class="badge badge-mono hidden"></span>
+            </div>
+            <div class="file-meta-name" id="metaFileName">etiket.pdf</div>
+          </div>
+
+          <div class="quick-tools">
+            <div class="bulk-input-group" title="Görünen bedenlere aynı adedi uygula">
+              <input id="bulkQtyInput" type="number" min="0" max="50000" placeholder="Örn: 300" aria-label="Tüm bedenler için adet" />
+              <button type="button" id="btnApplyAll" class="btn btn-secondary btn-sm">Tümüne Uygula</button>
+            </div>
+            <button type="button" id="btnUseReportQty" class="btn btn-secondary btn-sm">PDF Adetleri</button>
+            <button type="button" id="btnZeroAll" class="btn btn-ghost btn-sm">Sıfırla</button>
+            <button type="button" id="btnToggleAdvanced" class="btn btn-ghost btn-sm" aria-expanded="false">
+              <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke-linecap="round" />
+                <circle cx="5.5" cy="4.5" r="1.5" fill="currentColor" />
+                <circle cx="10.5" cy="8" r="1.5" fill="currentColor" />
+                <circle cx="6.5" cy="11.5" r="1.5" fill="currentColor" />
+              </svg>
+              <span>Boyut Ayarı</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Multi-color / Option filter bar (shown automatically when PDF has >1 color option) -->
+        <div id="colorTabsBar" class="color-tabs-bar hidden"></div>
+
+        <!-- Collapsible Fine-Tune Bar -->
+        <div id="advancedPanel" class="advanced-panel hidden">
+          <div class="adv-field">
+            <label for="optWidthMm">Genişlik (mm)</label>
+            <input id="optWidthMm" type="number" step="0.5" min="20" max="200" value="45" />
+          </div>
+          <div class="adv-field">
+            <label for="optHeightMm">Yükseklik (mm)</label>
+            <input id="optHeightMm" type="number" step="0.5" min="20" max="250" value="75" />
+          </div>
+          <div class="adv-field">
+            <label for="optOffsetX">Yatay Kaydırma X (mm)</label>
+            <input id="optOffsetX" type="number" step="0.5" min="-20" max="20" value="0" />
+          </div>
+          <div class="adv-field">
+            <label for="optOffsetY">Dikey Kaydırma Y (mm)</label>
+            <input id="optOffsetY" type="number" step="0.5" min="-20" max="20" value="0" />
+          </div>
+          <button type="button" id="btnResetDims" class="btn btn-ghost btn-sm">Varsayılana Dön</button>
+        </div>
+
+        <!-- Detected Sizes Grid -->
+        <div id="sizesGrid" class="sizes-grid"></div>
+
+        <!-- Sticky Action Bar -->
+        <div class="action-bar">
+          <div class="action-summary">
+            <div class="summary-headline">
+              <strong id="totalLabelsCount">0</strong>
+              <span>etiket basılacak</span>
+              <span class="summary-dot">•</span>
+              <span id="activeSizesCount">0 beden seçili</span>
+            </div>
+            <div id="breakdownChips" class="breakdown-chips"></div>
+          </div>
+          <div class="action-buttons">
+            <button type="button" id="btnBackToStep1" class="btn btn-secondary">← Dosya Değiştir</button>
+            <button type="button" id="btnGoPreview" class="btn btn-primary btn-lg" disabled>
+              <span>Önizle ve Yazdır</span>
+              <svg class="icon-sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M5 10h10m0 0-4-4m4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== STEP 3: PREVIEW & PRINT ==================== -->
+      <section id="step3" class="step-view" aria-label="Önizleme ve Yazdırma">
+        <div class="preview-layout">
+          <!-- Left: Real Generated PDF Live Stage -->
+          <div class="preview-stage-card">
+            <div class="preview-stage-header">
+              <div>
+                <h2 class="panel-title">Baskı Önizleme</h2>
+                <p id="previewSubtitle" class="panel-sub">45×75 mm baskıya hazır PDF</p>
+              </div>
+              <div id="previewSizeBadge" class="size-pill-lg">S</div>
+            </div>
+
+            <div class="preview-mat">
+              <div class="ruler-top" id="rulerWidthLabel">45 mm</div>
+              <div class="preview-canvas-row">
+                <div class="ruler-left" id="rulerHeightLabel">75 mm</div>
+                <div class="sticker-frame">
+                  <canvas id="previewCanvas"></canvas>
+                  <div id="previewSpinner" class="preview-overlay hidden">
+                    <div class="spinner"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Page Controls -->
+            <div class="preview-controls">
+              <button type="button" id="btnPrevPage" class="btn btn-secondary btn-sm">← Önceki</button>
+              <div class="page-jump">
+                <span>Sayfa</span>
+                <input id="pageJumpInput" type="number" min="1" value="1" aria-label="Sayfa numarası" />
+                <span>/ <strong id="previewTotalPages">1</strong></span>
+              </div>
+              <button type="button" id="btnNextPage" class="btn btn-secondary btn-sm">Sonraki →</button>
+            </div>
+
+            <!-- Jump by Size -->
+            <div id="rangeJumpPills" class="range-pills"></div>
+          </div>
+
+          <!-- Right: Print Summary & Controls -->
+          <aside class="print-panel-card">
+            <div class="print-panel-head">
+              <h2 class="panel-title">Baskı Özeti</h2>
+              <span id="outputFileSize" class="badge badge-muted">0 KB</span>
+            </div>
+
+            <div class="summary-stats">
+              <div class="stat-box">
+                <span class="stat-label">Toplam Etiket</span>
+                <strong id="statTotalLabels" class="stat-val">0</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Etiket Boyutu</span>
+                <strong id="statLabelSize" class="stat-val">45×75 mm</strong>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="summary-table">
+                <thead>
+                  <tr>
+                    <th>Beden</th>
+                    <th class="num">Adet</th>
+                    <th class="num">Sayfa Aralığı</th>
+                  </tr>
+                </thead>
+                <tbody id="summaryTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="print-actions">
+              <button type="button" id="btnPrintNow" class="btn btn-primary btn-xl">
+                <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M5 7V3.5h10V7M5 14H3.5A1.5 1.5 0 0 1 2 12.5v-4A1.5 1.5 0 0 1 3.5 7h13A1.5 1.5 0 0 1 18 8.5v4a1.5 1.5 0 0 1-1.5 1.5H15M5 11.5h10V17H5v-5.5z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>Yazdır</span>
+              </button>
+
+              <button type="button" id="btnDownloadPdf" class="btn btn-secondary btn-lg">
+                <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M10 3.5v9m0 0-3.5-3.5M10 12.5l3.5-3.5M4 14v1.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V14" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>PDF İndir</span>
+              </button>
+
+              <button type="button" id="btnOpenSystemPdf" class="btn btn-outline btn-lg hidden">
+                <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M11 3.5h5.5V9M16.5 3.5l-7 7M8.5 5.5H5A1.5 1.5 0 0 0 3.5 7v8A1.5 1.5 0 0 0 5 16.5h8a1.5 1.5 0 0 0 1.5-1.5v-3.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>PDF Görüntüleyicide Aç</span>
+              </button>
+            </div>
+
+            <button type="button" id="btnEditQuantities" class="btn btn-ghost btn-full">← Adetleri Düzenle</button>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer Signature -->
+    <footer class="app-footer">
+      <span class="footer-credit">coded by <strong>Eyüp Bayuk</strong></span>
+    </footer>
+  </div>
+
+  <!-- Thumbnail Zoom Modal -->
+  <div id="zoomModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="zoomTitle">
+    <div class="modal-backdrop" id="zoomBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-title-group">
+          <span id="zoomSizeBadge" class="size-pill-sm">S</span>
+          <h3 id="zoomTitle">Etiket Önizleme</h3>
+        </div>
+        <button type="button" id="btnCloseZoom" class="btn btn-ghost btn-sm" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <img id="zoomImage" alt="Etiket önizleme" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden print iframe for native vector PDF printing -->
+  <iframe id="printFrame" class="print-frame" title="Yazdırma Çerçevesi"></iframe>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
