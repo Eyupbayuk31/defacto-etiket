@@ -1,15 +1,27 @@
-import { analyzePdf, buildOutputPdf, loadPreviewDocument } from './pdf-engine.js';
+import {
+  analyzePdf,
+  buildOutputPdf,
+  buildSamplePreviewPdf,
+  loadPreviewDocument,
+  renderDirectPrintJobs,
+} from './pdf-engine.js';
+
+const LAST_PRINTER_KEY = 'defacto_last_printer';
 
 const state = {
   step: 1,
   desktopMode: false,
+  platform: '',
   analysis: null,
   activeColorFilter: 'ALL',
-  output: null,
-  outputBlobUrl: null,
+  sampleOutput: null, // lightweight 1-page-per-size preview model
+  fullOutput: null,   // lazily built only if user clicks PDF İndir / PDF Görüntüleyicide Aç
+  fullBlobUrl: null,
   previewDoc: null,
-  previewPage: 1,
+  previewRangeIdx: 0, // 0-based index into sampleOutput.pageRanges
   renderTask: null,
+  printers: [],
+  selectedPrinterCaps: null,
 };
 
 const els = {
@@ -62,15 +74,24 @@ const els = {
   previewSpinner: document.getElementById('previewSpinner'),
   btnPrevPage: document.getElementById('btnPrevPage'),
   btnNextPage: document.getElementById('btnNextPage'),
-  pageJumpInput: document.getElementById('pageJumpInput'),
-  previewTotalPages: document.getElementById('previewTotalPages'),
+  previewSizeCounter: document.getElementById('previewSizeCounter'),
+  previewQtyLabel: document.getElementById('previewQtyLabel'),
   rangeJumpPills: document.getElementById('rangeJumpPills'),
 
   outputFileSize: document.getElementById('outputFileSize'),
   statTotalLabels: document.getElementById('statTotalLabels'),
   statLabelSize: document.getElementById('statLabelSize'),
   summaryTableBody: document.getElementById('summaryTableBody'),
+
+  printerBox: document.getElementById('printerBox'),
+  printerSelect: document.getElementById('printerSelect'),
+  printerCapsBadge: document.getElementById('printerCapsBadge'),
+  btnRefreshPrinters: document.getElementById('btnRefreshPrinters'),
+  chkFastCopy: document.getElementById('chkFastCopy'),
+
   btnPrintNow: document.getElementById('btnPrintNow'),
+  btnPrintNowLabel: document.getElementById('btnPrintNowLabel'),
+  btnTestPrint: document.getElementById('btnTestPrint'),
   btnDownloadPdf: document.getElementById('btnDownloadPdf'),
   btnOpenSystemPdf: document.getElementById('btnOpenSystemPdf'),
   btnEditQuantities: document.getElementById('btnEditQuantities'),
@@ -92,13 +113,7 @@ function showToast(msg, type = 'info') {
   els.toast.className = `toast ${type === 'error' ? 'error' : type === 'success' ? 'success' : ''}`;
   toastTimer = setTimeout(() => {
     els.toast.classList.add('hidden');
-  }, 3400);
-}
-
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }, 3800);
 }
 
 function formatNumber(n) {
@@ -137,28 +152,33 @@ function setStep(step) {
   els.step3.classList.toggle('active', step === 3);
 
   const hasAnalysis = Boolean(state.analysis);
-  const hasOutput = Boolean(state.output);
+  const hasPreview = Boolean(state.sampleOutput);
 
   els.navStep1.className = `step-item ${step === 1 ? 'active' : 'completed'}`;
   els.navStep2.disabled = !hasAnalysis;
   els.navStep2.className = `step-item ${step === 2 ? 'active' : step > 2 ? 'completed' : ''}`;
-  els.navStep3.disabled = !hasOutput;
+  els.navStep3.disabled = !hasPreview;
   els.navStep3.className = `step-item ${step === 3 ? 'active' : ''}`;
 
   els.btnNewPdf.classList.toggle('hidden', step === 1);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function resetAll() {
-  if (state.outputBlobUrl) {
-    URL.revokeObjectURL(state.outputBlobUrl);
-    state.outputBlobUrl = null;
+function clearFullOutputCache() {
+  if (state.fullBlobUrl) {
+    URL.revokeObjectURL(state.fullBlobUrl);
+    state.fullBlobUrl = null;
   }
+  state.fullOutput = null;
+}
+
+function resetAll() {
+  clearFullOutputCache();
   state.analysis = null;
   state.activeColorFilter = 'ALL';
-  state.output = null;
+  state.sampleOutput = null;
   state.previewDoc = null;
-  state.previewPage = 1;
+  state.previewRangeIdx = 0;
   els.fileInput.value = '';
   els.bulkQtyInput.value = '';
   setStep(1);
@@ -209,13 +229,10 @@ async function handleUploadedFile(file) {
       throw new Error('Bu dosya içinde etiket bedeni tespit edilemedi.');
     }
 
+    clearFullOutputCache();
     state.analysis = analysis;
     state.activeColorFilter = 'ALL';
-    state.output = null;
-    if (state.outputBlobUrl) {
-      URL.revokeObjectURL(state.outputBlobUrl);
-      state.outputBlobUrl = null;
-    }
+    state.sampleOutput = null;
 
     els.optWidthMm.value = analysis.widthMm;
     els.optHeightMm.value = analysis.heightMm;
@@ -312,6 +329,7 @@ function renderStep2() {
     card.className = `size-card ${lbl.quantity > 0 ? 'is-active' : 'is-zero'}`;
     card.dataset.id = lbl.id;
 
+    const reportVal = a.mode === 'sheet' ? lbl.reportQty : lbl.sourceCount;
     const reportText =
       a.mode === 'sheet' && lbl.reportQty > 0
         ? `Rapor: ${lbl.reportQty}`
@@ -338,7 +356,7 @@ function renderStep2() {
               ${lbl.category ? `<span class="size-cat">${escapeHtml(lbl.category)}</span>` : ''}
             </div>
           </div>
-          ${reportText ? `<span class="report-pill">${escapeHtml(reportText)}</span>` : ''}
+          ${reportText ? `<button type="button" class="report-pill" data-fill-report="${reportVal}" title="Bu bedene ${reportVal} adet doldur">${escapeHtml(reportText)}</button>` : ''}
         </div>
 
         <div class="qty-control">
@@ -419,6 +437,14 @@ function renderStep2() {
       });
     });
 
+    const reportPillBtn = card.querySelector('[data-fill-report]');
+    if (reportPillBtn) {
+      reportPillBtn.style.cursor = 'pointer';
+      reportPillBtn.addEventListener('click', () => {
+        updateQty(parseInt(reportPillBtn.dataset.fillReport, 10) || 0);
+      });
+    }
+
     card.querySelector('.thumb-wrap').addEventListener('click', () => {
       openZoomModal(lbl);
     });
@@ -467,39 +493,32 @@ async function generateAndShowPreview() {
 
   els.btnGoPreview.disabled = true;
   const originalText = els.btnGoPreview.innerHTML;
-  els.btnGoPreview.innerHTML = '<span>PDF Hazırlanıyor...</span>';
+  els.btnGoPreview.innerHTML = '<span>Hazırlanıyor...</span>';
 
   try {
-    const output = await buildOutputPdf(state.analysis, {
+    clearFullOutputCache();
+    // Instant lightweight 1-page-per-size vector PDF (<50ms even for 10,000+ labels!)
+    const sampleOut = await buildSamplePreviewPdf(state.analysis, {
       widthMm,
       heightMm,
       offsetXmm,
       offsetYmm,
     });
 
-    if (state.outputBlobUrl) {
-      URL.revokeObjectURL(state.outputBlobUrl);
-    }
-    const blob = new Blob([output.pdfBytes], { type: 'application/pdf' });
-    state.outputBlobUrl = URL.createObjectURL(blob);
-    state.output = output;
-    state.previewDoc = await loadPreviewDocument(output.pdfBytes);
-    state.previewPage = 1;
+    state.sampleOutput = sampleOut;
+    state.previewDoc = await loadPreviewDocument(sampleOut.samplePdfBytes);
+    state.previewRangeIdx = 0;
 
     renderStep3();
     setStep(3);
-    await renderPreviewPage(1);
+    await renderPreviewRange(0);
 
     if (state.desktopMode) {
-      fetch(`/api/cache-pdf?name=${encodeURIComponent(buildOutputFilename())}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/pdf' },
-        body: output.pdfBytes,
-      }).catch(() => {});
+      loadPrinters();
     }
   } catch (err) {
     console.error(err);
-    showToast(err.message || 'PDF oluşturulamadı.', 'error');
+    showToast(err.message || 'Önizleme oluşturulamadı.', 'error');
   } finally {
     els.btnGoPreview.innerHTML = originalText;
     updateTotals();
@@ -507,23 +526,20 @@ async function generateAndShowPreview() {
 }
 
 function renderStep3() {
-  const out = state.output;
+  const out = state.sampleOutput;
   if (!out) return;
   const multiColor = new Set(out.pageRanges.map((r) => r.productCode).filter(Boolean)).size > 1;
 
-  els.previewSubtitle.textContent = `${out.widthMm}×${out.heightMm} mm baskıya hazır PDF`;
+  els.previewSubtitle.textContent = `${out.widthMm}×${out.heightMm} mm • ${out.pageRanges.length} farklı kart`;
   els.rulerWidthLabel.textContent = `${out.widthMm} mm`;
   els.rulerHeightLabel.textContent = `${out.heightMm} mm`;
-  els.previewTotalPages.textContent = formatNumber(out.totalPages);
-  els.pageJumpInput.max = out.totalPages;
-  els.pageJumpInput.value = 1;
 
-  els.outputFileSize.textContent = formatBytes(out.pdfBytes.byteLength);
+  els.outputFileSize.textContent = `${out.pageRanges.length} Beden`;
   els.statTotalLabels.textContent = formatNumber(out.totalPages);
   els.statLabelSize.textContent = `${out.widthMm}×${out.heightMm} mm`;
 
   els.summaryTableBody.innerHTML = '';
-  for (const r of out.pageRanges) {
+  out.pageRanges.forEach((r, idx) => {
     const tr = document.createElement('tr');
     const rangeStr = r.startPage === r.endPage ? `${r.startPage}` : `${r.startPage} – ${r.endPage}`;
     const labelName = multiColor && r.productCode
@@ -535,52 +551,51 @@ function renderStep3() {
       <td class="num">${rangeStr}</td>
     `;
     tr.style.cursor = 'pointer';
-    tr.title = `${labelName} ilk sayfasına git`;
-    tr.addEventListener('click', () => renderPreviewPage(r.startPage));
+    tr.title = `${labelName} kartını önizle`;
+    tr.addEventListener('click', () => renderPreviewRange(idx));
     els.summaryTableBody.appendChild(tr);
-  }
+  });
 
   els.rangeJumpPills.innerHTML = '';
-  for (const r of out.pageRanges) {
+  out.pageRanges.forEach((r, idx) => {
     const pill = document.createElement('button');
     pill.type = 'button';
     pill.className = 'range-pill';
-    pill.dataset.start = r.startPage;
-    pill.dataset.end = r.endPage;
+    pill.dataset.idx = idx;
     const labelName = multiColor && r.productCode
       ? `${shortColorCode(r.productCode)} ${r.size}`
       : r.size;
     pill.textContent = `${labelName} (${formatNumber(r.count)})`;
-    pill.addEventListener('click', () => renderPreviewPage(r.startPage));
+    pill.addEventListener('click', () => renderPreviewRange(idx));
     els.rangeJumpPills.appendChild(pill);
-  }
+  });
 
   els.btnOpenSystemPdf.classList.toggle('hidden', !state.desktopMode);
 }
 
-async function renderPreviewPage(pageNum) {
-  if (!state.previewDoc || !state.output) return;
-  const clamped = Math.max(1, Math.min(state.output.totalPages, pageNum));
-  state.previewPage = clamped;
+async function renderPreviewRange(idx) {
+  if (!state.previewDoc || !state.sampleOutput) return;
+  const ranges = state.sampleOutput.pageRanges;
+  if (ranges.length === 0) return;
 
-  els.pageJumpInput.value = clamped;
-  els.btnPrevPage.disabled = clamped <= 1;
-  els.btnNextPage.disabled = clamped >= state.output.totalPages;
+  const clamped = Math.max(0, Math.min(ranges.length - 1, idx));
+  state.previewRangeIdx = clamped;
+  const r = ranges[clamped];
 
-  const multiColor = new Set(state.output.pageRanges.map((r) => r.productCode).filter(Boolean)).size > 1;
-  const currentRange = state.output.pageRanges.find(
-    (r) => clamped >= r.startPage && clamped <= r.endPage
-  );
-  if (currentRange) {
-    els.previewSizeBadge.textContent = multiColor && currentRange.productCode
-      ? `${shortColorCode(currentRange.productCode)} • ${currentRange.size}`
-      : currentRange.size;
-  }
+  const multiColor = new Set(ranges.map((x) => x.productCode).filter(Boolean)).size > 1;
+  const displayName = multiColor && r.productCode
+    ? `${shortColorCode(r.productCode)} • ${r.size}`
+    : r.size;
+
+  els.previewSizeBadge.textContent = displayName;
+  els.previewSizeCounter.textContent = `${displayName} (${clamped + 1} / ${ranges.length})`;
+  els.previewQtyLabel.textContent = `${formatNumber(r.count)} adet`;
+
+  els.btnPrevPage.disabled = clamped <= 0;
+  els.btnNextPage.disabled = clamped >= ranges.length - 1;
 
   els.rangeJumpPills.querySelectorAll('.range-pill').forEach((p) => {
-    const s = parseInt(p.dataset.start, 10);
-    const e = parseInt(p.dataset.end, 10);
-    p.classList.toggle('active', clamped >= s && clamped <= e);
+    p.classList.toggle('active', parseInt(p.dataset.idx, 10) === clamped);
   });
 
   els.previewSpinner.classList.remove('hidden');
@@ -588,10 +603,9 @@ async function renderPreviewPage(pageNum) {
     if (state.renderTask) {
       try { state.renderTask.cancel(); } catch (_) {}
     }
-    const page = await state.previewDoc.getPage(clamped);
+    const page = await state.previewDoc.getPage(r.samplePageIndex);
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const baseScale = 2.0 * dpr;
-    const viewport = page.getViewport({ scale: baseScale });
+    const viewport = page.getViewport({ scale: 2.0 * dpr });
 
     const canvas = els.previewCanvas;
     canvas.width = Math.round(viewport.width);
@@ -612,71 +626,220 @@ async function renderPreviewPage(pageNum) {
   }
 }
 
+async function loadPrinters() {
+  try {
+    const resp = await fetch('/api/printers', { cache: 'no-store' });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const list = data.printers || [];
+    state.printers = list;
+
+    if (list.length === 0) {
+      els.printerBox.classList.add('hidden');
+      els.btnTestPrint.classList.add('hidden');
+      els.btnPrintNowLabel.textContent = 'Yazdır';
+      return;
+    }
+
+    els.printerBox.classList.remove('hidden');
+    els.btnTestPrint.classList.remove('hidden');
+    els.btnPrintNowLabel.textContent = 'Direkt Yazdır';
+
+    const saved = localStorage.getItem(LAST_PRINTER_KEY);
+    els.printerSelect.innerHTML = '';
+    for (const p of list) {
+      const opt = document.createElement('option');
+      opt.value = p.name;
+      opt.textContent = p.isDefault ? `${p.name} (Varsayılan)` : p.name;
+      els.printerSelect.appendChild(opt);
+    }
+
+    const matchSaved = saved && list.find((p) => p.name === saved);
+    const matchDef = list.find((p) => p.isDefault);
+    els.printerSelect.value = matchSaved ? matchSaved.name : matchDef ? matchDef.name : list[0].name;
+
+    await fetchSelectedPrinterCaps();
+  } catch (err) {
+    console.error('Printer list error:', err);
+  }
+}
+
+async function fetchSelectedPrinterCaps() {
+  const name = els.printerSelect.value;
+  if (!name) return;
+  localStorage.setItem(LAST_PRINTER_KEY, name);
+  state.selectedPrinterCaps = null;
+  els.printerCapsBadge.classList.add('hidden');
+
+  try {
+    const resp = await fetch(`/api/printer-caps?name=${encodeURIComponent(name)}`, { cache: 'no-store' });
+    const data = await resp.json();
+    if (data.ok && data.caps) {
+      state.selectedPrinterCaps = data.caps;
+      const dpi = data.caps.dpiX || 203;
+      const dims = data.caps.widthMm > 0 && data.caps.heightMm > 0
+        ? ` • ${data.caps.widthMm}×${data.caps.heightMm} mm`
+        : '';
+      els.printerCapsBadge.textContent = `${dpi} DPI${dims}`;
+      els.printerCapsBadge.classList.remove('hidden');
+    }
+  } catch (_) {}
+}
+
+async function ensureFullPdfBuilt() {
+  if (state.fullOutput && state.fullBlobUrl) {
+    return state.fullOutput;
+  }
+  const out = await buildOutputPdf(state.analysis, state.sampleOutput.options);
+  const blob = new Blob([out.pdfBytes], { type: 'application/pdf' });
+  state.fullBlobUrl = URL.createObjectURL(blob);
+  state.fullOutput = out;
+  return out;
+}
+
 function buildOutputFilename() {
   const a = state.analysis;
-  const out = state.output;
+  const out = state.sampleOutput;
   const code = a?.labels.find((l) => l.productCode)?.productCode?.replace(/[^a-zA-Z0-9_-]/g, '-') || 'DeFacto';
   return `${code}_Etiket_${out.totalPages}adet_${Math.round(out.widthMm)}x${Math.round(out.heightMm)}mm.pdf`;
 }
 
-function downloadOutputPdf() {
-  if (!state.outputBlobUrl || !state.output) return;
-  const a = document.createElement('a');
-  a.href = state.outputBlobUrl;
-  a.download = buildOutputFilename();
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  showToast('PDF indirildi.', 'success');
-}
-
-async function printOutputPdf() {
-  if (!state.outputBlobUrl || !state.output) return;
-  const frame = els.printFrame;
-  let targetUrl = state.outputBlobUrl;
-
-  if (state.desktopMode) {
-    try {
-      await fetch(`/api/cache-pdf?name=${encodeURIComponent(buildOutputFilename())}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/pdf' },
-        body: state.output.pdfBytes,
-      });
-      targetUrl = `/api/current.pdf?t=${Date.now()}`;
-    } catch (_) {}
+async function printDirectToWindowsPrinter(singleTestOnly = false) {
+  const printerName = els.printerSelect.value;
+  if (!printerName) {
+    showToast('Lütfen bir yazıcı seçin.', 'error');
+    return;
   }
 
-  frame.onload = () => {
-    setTimeout(() => {
-      try {
-        frame.contentWindow.focus();
-        frame.contentWindow.print();
-      } catch (err) {
-        console.error(err);
-        if (state.desktopMode) {
-          openInSystemPdfViewer();
+  const targetRanges = singleTestOnly
+    ? [state.sampleOutput.pageRanges[state.previewRangeIdx]]
+    : state.sampleOutput.pageRanges;
+
+  const btn = singleTestOnly ? els.btnTestPrint : els.btnPrintNow;
+  const origHtml = btn.innerHTML;
+  btn.disabled = true;
+  els.btnPrintNow.disabled = true;
+  els.btnTestPrint.disabled = true;
+  btn.innerHTML = singleTestOnly ? '<span>Test basılıyor...</span>' : '<span>Yazıcıya gönderiliyor...</span>';
+
+  try {
+    const dpi = state.selectedPrinterCaps?.dpiX || 300;
+    const jobs = await renderDirectPrintJobs(
+      state.previewDoc,
+      targetRanges,
+      dpi,
+      singleTestOnly ? 1 : null
+    );
+
+    const resp = await fetch('/api/print-direct', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        printerName,
+        widthMm: state.sampleOutput.widthMm,
+        heightMm: state.sampleOutput.heightMm,
+        fastCopy: Boolean(els.chkFastCopy.checked),
+        jobs,
+      }),
+    });
+
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      throw new Error(data.error || 'Yazdırma başarısız oldu.');
+    }
+
+    if (singleTestOnly) {
+      showToast(`1 adet ${targetRanges[0].size} test etiketi yazıcıya gönderildi.`, 'success');
+    } else {
+      showToast(
+        `${formatNumber(data.totalPrinted)} etiket kuyruğa gönderildi (${data.spoolPages} baskı işi).`,
+        'success'
+      );
+    }
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'Yazıcıya gönderilirken hata oluştu.', 'error');
+  } finally {
+    btn.innerHTML = origHtml;
+    els.btnPrintNow.disabled = false;
+    els.btnTestPrint.disabled = false;
+  }
+}
+
+async function handlePrintButton() {
+  if (!state.sampleOutput) return;
+
+  // On Windows desktop .exe with printers available: instant lag-free direct GDI printing!
+  if (state.desktopMode && state.printers.length > 0 && els.printerSelect.value) {
+    await printDirectToWindowsPrinter(false);
+    return;
+  }
+
+  // Fallback for browser-only mode
+  els.btnPrintNow.disabled = true;
+  const orig = els.btnPrintNowLabel.textContent;
+  els.btnPrintNowLabel.textContent = 'Hazırlanıyor...';
+  try {
+    await ensureFullPdfBuilt();
+    const frame = els.printFrame;
+    frame.onload = () => {
+      setTimeout(() => {
+        try {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+        } catch (err) {
+          console.error(err);
         }
-      }
-    }, 350);
-  };
-  frame.src = targetUrl;
+      }, 300);
+    };
+    frame.src = state.fullBlobUrl;
+  } catch (err) {
+    showToast(err.message || 'Yazdırma başlatılamadı.', 'error');
+  } finally {
+    els.btnPrintNowLabel.textContent = orig;
+    els.btnPrintNow.disabled = false;
+  }
+}
+
+async function downloadOutputPdf() {
+  if (!state.sampleOutput) return;
+  els.btnDownloadPdf.disabled = true;
+  const orig = els.btnDownloadPdf.innerHTML;
+  els.btnDownloadPdf.innerHTML = '<span>PDF Hazırlanıyor...</span>';
+  try {
+    await ensureFullPdfBuilt();
+    const a = document.createElement('a');
+    a.href = state.fullBlobUrl;
+    a.download = buildOutputFilename();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('PDF indirildi.', 'success');
+  } catch (err) {
+    console.error(err);
+    showToast(err.message || 'PDF oluşturulamadı.', 'error');
+  } finally {
+    els.btnDownloadPdf.innerHTML = orig;
+    els.btnDownloadPdf.disabled = false;
+  }
 }
 
 async function openInSystemPdfViewer() {
-  if (!state.output) return;
+  if (!state.sampleOutput) return;
   els.btnOpenSystemPdf.disabled = true;
   try {
+    const out = await ensureFullPdfBuilt();
     const filename = encodeURIComponent(buildOutputFilename());
     const resp = await fetch(`/api/open-pdf?name=${filename}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/pdf' },
-      body: state.output.pdfBytes,
+      body: out.pdfBytes,
     });
     const data = await resp.json();
     if (data.ok) {
       showToast('PDF görüntüleyicide açıldı.', 'success');
     } else {
-      showToast('PDF açılamadı, indirerek yazdırabilirsiniz.', 'error');
+      showToast('PDF açılamadı, indirerek açabilirsiniz.', 'error');
     }
   } catch (err) {
     console.error(err);
@@ -751,7 +914,7 @@ window.addEventListener('drop', (e) => {
 
 els.navStep1.addEventListener('click', () => setStep(1));
 els.navStep2.addEventListener('click', () => { if (state.analysis) setStep(2); });
-els.navStep3.addEventListener('click', () => { if (state.output) setStep(3); });
+els.navStep3.addEventListener('click', () => { if (state.sampleOutput) setStep(3); });
 els.btnNewPdf.addEventListener('click', resetAll);
 els.btnBackToStep1.addEventListener('click', resetAll);
 els.btnEditQuantities.addEventListener('click', () => setStep(2));
@@ -777,7 +940,7 @@ els.btnUseReportQty.addEventListener('click', () => {
     l.quantity = l.reportQty > 0 ? l.reportQty : l.sourceCount;
   });
   renderStep2();
-  showToast('PDF üzerindeki adetler geri yüklendi.');
+  showToast('PDF üzerindeki adetler dolduruldu.');
 });
 
 els.btnZeroAll.addEventListener('click', () => {
@@ -803,14 +966,17 @@ els.btnResetDims.addEventListener('click', () => {
 
 els.btnGoPreview.addEventListener('click', generateAndShowPreview);
 
-els.btnPrevPage.addEventListener('click', () => renderPreviewPage(state.previewPage - 1));
-els.btnNextPage.addEventListener('click', () => renderPreviewPage(state.previewPage + 1));
-els.pageJumpInput.addEventListener('change', () => {
-  const v = parseInt(els.pageJumpInput.value, 10) || 1;
-  renderPreviewPage(v);
+els.btnPrevPage.addEventListener('click', () => renderPreviewRange(state.previewRangeIdx - 1));
+els.btnNextPage.addEventListener('click', () => renderPreviewRange(state.previewRangeIdx + 1));
+
+els.printerSelect.addEventListener('change', fetchSelectedPrinterCaps);
+els.btnRefreshPrinters.addEventListener('click', () => {
+  loadPrinters();
+  showToast('Yazıcı listesi yenilendi.');
 });
 
-els.btnPrintNow.addEventListener('click', printOutputPdf);
+els.btnPrintNow.addEventListener('click', handlePrintButton);
+els.btnTestPrint.addEventListener('click', () => printDirectToWindowsPrinter(true));
 els.btnDownloadPdf.addEventListener('click', downloadOutputPdf);
 els.btnOpenSystemPdf.addEventListener('click', openInSystemPdfViewer);
 
@@ -829,6 +995,7 @@ async function initDesktopLifecycle() {
       const info = await resp.json();
       if (info && info.desktop) {
         state.desktopMode = true;
+        state.platform = info.platform || '';
         fetch('/api/ping').catch(() => {});
         setInterval(() => fetch('/api/ping').catch(() => {}), 3000);
         window.addEventListener('beforeunload', () => {

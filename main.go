@@ -249,6 +249,64 @@ func main() {
 		_, _ = w.Write(data)
 	})
 
+	mux.HandleFunc("/api/printers", func(w http.ResponseWriter, r *http.Request) {
+		printers, err := listPrinters()
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "printers": []PrinterEntry{}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"printers": printers})
+	})
+
+	mux.HandleFunc("/api/printer-caps", func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("name")
+		w.Header().Set("Content-Type", "application/json")
+		if name == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "yazıcı adı gerekli"})
+			return
+		}
+		caps, err := getPrinterCaps(name)
+		if err != nil {
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "caps": caps})
+	})
+
+	mux.HandleFunc("/api/print-direct", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req DirectPrintRequest
+		if err := json.NewDecoder(io.LimitReader(r.Body, 100<<20)).Decode(&req); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "geçersiz yazdırma isteği"})
+			return
+		}
+		totalPrinted, spoolPages, err := executeDirectPrint(req)
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":           false,
+				"error":        err.Error(),
+				"totalPrinted": totalPrinted,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":           true,
+			"totalPrinted": totalPrinted,
+			"spoolPages":   spoolPages,
+		})
+	})
+
 	fileServer := http.FileServer(http.FS(subFS))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

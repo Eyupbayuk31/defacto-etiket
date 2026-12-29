@@ -249,15 +249,15 @@
               </div>
             </div>
 
-            <!-- Page Controls -->
+            <!-- Size Controls -->
             <div class="preview-controls">
-              <button type="button" id="btnPrevPage" class="btn btn-secondary btn-sm">← Önceki</button>
+              <button type="button" id="btnPrevPage" class="btn btn-secondary btn-sm">← Önceki Beden</button>
               <div class="page-jump">
-                <span>Sayfa</span>
-                <input id="pageJumpInput" type="number" min="1" value="1" aria-label="Sayfa numarası" />
-                <span>/ <strong id="previewTotalPages">1</strong></span>
+                <strong id="previewSizeCounter">1 / 1</strong>
+                <span>•</span>
+                <span id="previewQtyLabel">0 adet</span>
               </div>
-              <button type="button" id="btnNextPage" class="btn btn-secondary btn-sm">Sonraki →</button>
+              <button type="button" id="btnNextPage" class="btn btn-secondary btn-sm">Sonraki Beden →</button>
             </div>
 
             <!-- Jump by Size -->
@@ -267,8 +267,8 @@
           <!-- Right: Print Summary & Controls -->
           <aside class="print-panel-card">
             <div class="print-panel-head">
-              <h2 class="panel-title">Baskı Özeti</h2>
-              <span id="outputFileSize" class="badge badge-muted">0 KB</span>
+              <h2 class="panel-title">Baskı &amp; Yazıcı</h2>
+              <span id="outputFileSize" class="badge badge-muted">Hazır</span>
             </div>
 
             <div class="summary-stats">
@@ -295,25 +295,43 @@
               </table>
             </div>
 
+            <!-- Native Windows Printer Selector -->
+            <div id="printerBox" class="printer-box hidden">
+              <div class="printer-box-head">
+                <label for="printerSelect" class="printer-label">Yazıcı</label>
+                <span id="printerCapsBadge" class="printer-caps-badge hidden"></span>
+              </div>
+              <div class="printer-select-row">
+                <select id="printerSelect" class="printer-select" aria-label="Yazıcı seçin"></select>
+                <button type="button" id="btnRefreshPrinters" class="btn btn-secondary btn-sm" title="Yazıcı listesini yenile">↻</button>
+              </div>
+              <label class="fast-copy-toggle">
+                <input type="checkbox" id="chkFastCopy" checked />
+                <span>Hızlı kopya modu (yüksek adette kasmadan basar)</span>
+              </label>
+            </div>
+
             <div class="print-actions">
               <button type="button" id="btnPrintNow" class="btn btn-primary btn-xl">
                 <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
                   <path d="M5 7V3.5h10V7M5 14H3.5A1.5 1.5 0 0 1 2 12.5v-4A1.5 1.5 0 0 1 3.5 7h13A1.5 1.5 0 0 1 18 8.5v4a1.5 1.5 0 0 1-1.5 1.5H15M5 11.5h10V17H5v-5.5z" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
-                <span>Yazdır</span>
+                <span id="btnPrintNowLabel">Direkt Yazdır</span>
               </button>
 
-              <button type="button" id="btnDownloadPdf" class="btn btn-secondary btn-lg">
-                <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <path d="M10 3.5v9m0 0-3.5-3.5M10 12.5l3.5-3.5M4 14v1.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V14" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-                <span>PDF İndir</span>
-              </button>
+              <div class="secondary-action-row">
+                <button type="button" id="btnTestPrint" class="btn btn-outline btn-md hidden">
+                  <span>1 Adet Test Bas</span>
+                </button>
+                <button type="button" id="btnDownloadPdf" class="btn btn-secondary btn-md">
+                  <svg class="icon-sm" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <path d="M10 3.5v9m0 0-3.5-3.5M10 12.5l3.5-3.5M4 14v1.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V14" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <span>PDF İndir</span>
+                </button>
+              </div>
 
-              <button type="button" id="btnOpenSystemPdf" class="btn btn-outline btn-lg hidden">
-                <svg class="icon-md" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <path d="M11 3.5h5.5V9M16.5 3.5l-7 7M8.5 5.5H5A1.5 1.5 0 0 0 3.5 7v8A1.5 1.5 0 0 0 5 16.5h8a1.5 1.5 0 0 0 1.5-1.5v-3.5" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
+              <button type="button" id="btnOpenSystemPdf" class="btn btn-ghost btn-sm hidden">
                 <span>PDF Görüntüleyicide Aç</span>
               </button>
             </div>
